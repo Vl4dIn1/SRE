@@ -20,6 +20,8 @@ import (
 //go:embed static/index.html
 var indexHTML []byte
 
+var appVersion = "v1.0.0"
+
 type App struct {
 	db *sql.DB
 }
@@ -27,10 +29,13 @@ type App struct {
 func main() {
 	initLogger()
 
+	appVersion = getEnv("APP_VERSION", "v1.0.0")
+	appInfo.WithLabelValues(appVersion).Set(1)
+
 	port := getEnv("PORT", "8080")
 	dbURL := getDatabaseURL()
 
-	slog.Info("Запуск сервиса Server Inventory", "port", port)
+	slog.Info("Запуск сервиса Server Inventory", "port", port, "version", appVersion)
 
 	initCtx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 	defer cancel()
@@ -45,6 +50,9 @@ func main() {
 	app := &App{db: db}
 
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", app.handleHealthz)
+	mux.HandleFunc("GET /ready", app.handleReady)
+	mux.HandleFunc("GET /api/v1/version", app.handleVersion)
 	mux.HandleFunc("GET /api/v1/servers", app.handleGetServers)
 	mux.HandleFunc("GET /api/v1/servers/{id}", app.handleGetServerByID)
 	mux.HandleFunc("POST /api/v1/servers", app.handleCreateServer)
@@ -60,6 +68,7 @@ func main() {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write(indexHTML)
 	})
+
 
 	server := &http.Server{
 		Addr:         ":" + port,
@@ -282,13 +291,45 @@ func (rw *responseWriter) WriteHeader(code int) {
 	rw.ResponseWriter.WriteHeader(code)
 }
 
+func (a *App) handleHealthz(w http.ResponseWriter, r *http.Request) {
+	sendJSON(w, http.StatusOK, map[string]any{
+		"status":  "healthy",
+		"version": appVersion,
+	})
+}
+
+func (a *App) handleReady(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if err := a.db.PingContext(ctx); err != nil {
+		sendError(w, http.StatusServiceUnavailable, "База данных недоступна")
+		return
+	}
+	sendJSON(w, http.StatusOK, map[string]any{
+		"status":  "ready",
+		"version": appVersion,
+	})
+}
+
+func (a *App) handleVersion(w http.ResponseWriter, r *http.Request) {
+	hostname, _ := os.Hostname()
+	sendJSON(w, http.StatusOK, map[string]any{
+		"version":  appVersion,
+		"hostname": hostname,
+		"status":   "ok",
+	})
+}
+
 func loggingMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 
+		w.Header().Set("X-App-Version", appVersion)
+
 		wrapped := &responseWriter{ResponseWriter: w, statusCode: http.StatusOK}
 
 		next.ServeHTTP(wrapped, r)
+
 
 		duration := time.Since(start)
 

@@ -34,3 +34,11 @@ var httpRequestDuration = promauto.NewHistogramVec(
 	},
 	[]string{"method", "path"},
 )
+
+var appInfo = promauto.NewGaugeVec(
+	prometheus.GaugeOpts{
+		Name: "app_version_info",
+		Help: "Информация о текущей версии приложения",
+	},
+	[]string{"version"},
+)

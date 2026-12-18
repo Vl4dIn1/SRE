@@ -57,3 +57,4 @@ spec:
     - name: http
       port: 8880
       targetPort: 8880
+      
